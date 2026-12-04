@@ -1,77 +1,88 @@
+
 const express = require("express");
 const cors = require("cors");
+const multer = require("multer");
+const pdf = require("pdf-parse");
 
 const app = express();
 
-app.use(cors());
-app.use(express.json({ limit: "2mb" }));
-
 const PORT = process.env.PORT || 3000;
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-6-luna";
 
-if (!OPENAI_API_KEY) {
-  console.log("WARNING: OPENAI_API_KEY is missing");
-}
+app.use(cors());
+app.use(express.json({ limit: "1mb" }));
 
-/* HOME / HEALTH CHECK */
+// Temporary PDF storage: files are not saved permanently.
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 10 * 1024 * 1024
+  },
+  fileFilter: (req, file, callback) => {
+    const isPDF =
+      file.mimetype === "application/pdf" &&
+      file.originalname.toLowerCase().endsWith(".pdf");
+
+    if (!isPDF) {
+      return callback(new Error("Please upload a PDF file."));
+    }
+
+    callback(null, true);
+  }
+});
+
+// ------------------------------
+// HOME / HEALTH CHECK
+// ------------------------------
+
 app.get("/", (req, res) => {
   res.json({
     status: "online",
-    name: "NOVA AI Backend",
-    version: "1.1.0",
+    name: "NOVA LEARN",
+    version: "1.0.0",
     features: [
-      "General AI",
-      "Learning Assistant",
-      "Research",
-      "Coding",
-      "Market Intelligence",
-      "Blender Task Queue"
+      "PDF Chapter Upload",
+      "Adaptive Learning",
+      "Prerequisite Assessment",
+      "Personalised Teaching",
+      "PDF to Symbol Notes",
+      "Multilingual Learning"
     ]
   });
 });
 
-/* EXTRACT AI TEXT */
+// ------------------------------
+// OPENAI RESPONSE FUNCTION
+// ------------------------------
+
 function extractText(data) {
   if (data.output_text) {
     return data.output_text.trim();
   }
 
-  let text = "";
+  let result = "";
 
   if (Array.isArray(data.output)) {
     for (const item of data.output) {
       if (Array.isArray(item.content)) {
         for (const part of item.content) {
           if (part.text) {
-            text += part.text;
+            result += part.text;
           }
         }
       }
     }
   }
 
-  return text.trim();
+  return result.trim();
 }
 
-/* CALL OPENAI */
-async function askAI(instructions, userText, useWeb = false, tokenLimit = 800) {
+async function askAI(instructions, input, tokenLimit = 1200) {
   if (!OPENAI_API_KEY) {
-    throw new Error("OPENAI_API_KEY is not configured in Render.");
-  }
-
-  const requestBody = {
-    model: "gpt-5.6-luna",
-    instructions: instructions,
-    input: userText,
-    max_output_tokens: tokenLimit
-  };
-
-  if (useWeb) {
-    requestBody.tools = [
-      {
-        type: "web_search"
-      }
-    ];
+    throw new Error(
+      "OPENAI_API_KEY is missing from Render environment variables."
+    );
   }
 
   const response = await fetch(
@@ -82,7 +93,13 @@ async function askAI(instructions, userText, useWeb = false, tokenLimit = 800) {
         "Content-Type": "application/json",
         "Authorization": `Bearer ${OPENAI_API_KEY}`
       },
-      body: JSON.stringify(requestBody)
+      body: JSON.stringify({
+        model: OPENAI_MODEL,
+        instructions,
+        input,
+        max_output_tokens: tokenLimit,
+        store: false
+      })
     }
   );
 
@@ -92,153 +109,132 @@ async function askAI(instructions, userText, useWeb = false, tokenLimit = 800) {
     console.error("OpenAI API error:", data);
 
     throw new Error(
-      data.error?.message || "AI API request failed"
+      data.error?.message || "AI request failed."
     );
   }
 
-  const reply = extractText(data);
+  const answer = extractText(data);
 
-  if (!reply) {
+  if (!answer) {
     throw new Error("AI returned an empty response.");
   }
 
-  return reply;
+  return answer;
 }
 
-/* GENERAL CHAT */
-app.post("/chat", async (req, res) => {
+// ------------------------------
+// PDF UPLOAD AND EXTRACTION
+// ------------------------------
+
+app.post("/api/upload", upload.single("file"), async (req, res) => {
   try {
-    const history = Array.isArray(req.body.history)
-      ? req.body.history
-      : [];
-
-    const mode = req.body.mode || "general";
-
-    if (history.length === 0) {
-      return res.json({
-        reply: "Hello! I am NOVA AI. How can I help you?"
+    if (!req.file) {
+      return res.status(400).json({
+        error: "Please select a PDF chapter."
       });
     }
 
-    const recentHistory = history.slice(-8);
+    const parsed = await pdf(req.file.buffer);
 
-    const conversation = recentHistory
-      .map(message => {
-        const role =
-          message.role === "assistant"
-            ? "NOVA"
-            : "User";
+    const chapterText = parsed.text
+      .replace(/\s+/g, " ")
+      .trim();
 
-        return `${role}: ${message.content}`;
-      })
-      .join("\n\n");
+    if (!chapterText) {
+      return res.status(400).json({
+        error: "No readable text found. This PDF may contain scanned images."
+      });
+    }
+
+    if (chapterText.length < 100) {
+      return res.status(400).json({
+        error: "The PDF contains too little readable text."
+      });
+    }
+
+    const limitedText = chapterText.slice(0, 60000);
+
+    res.json({
+      success: true,
+      filename: req.file.originalname,
+      pages: parsed.numpages,
+      characters: limitedText.length,
+      chapterText: limitedText,
+      message: "Chapter uploaded and text extracted successfully."
+    });
+
+  } catch (error) {
+    console.error("PDF error:", error.message);
+
+    res.status(500).json({
+      error: "Could not read this PDF. Please try another file."
+    });
+  }
+});
+
+// ------------------------------
+// ADAPTIVE LEARNING:
+// PREREQUISITE ASSESSMENT
+// ------------------------------
+
+app.post("/api/diagnose", async (req, res) => {
+  try {
+    const {
+      subject,
+      grade,
+      language
+    } = req.body;
+
+    if (!subject || !grade || !language) {
+      return res.status(400).json({
+        error: "Subject, grade and language are required."
+      });
+    }
 
     const instructions = `
-You are NOVA AI, an intelligent and helpful AI assistant.
+You are NOVA LEARN, an adaptive educational tutor.
 
-Current mode: ${mode}
+Create a short prerequisite knowledge assessment.
 
-Rules:
-- Give accurate, useful answers.
-- Be clear and practical.
-- Explain difficult topics simply.
-- Do not invent facts.
-- Use headings or bullets when helpful.
-- Do not claim to perform actions you did not perform.
-- For financial questions, provide educational and risk-aware information.
-- For coding, give working code.
-- For learning, explain step by step.
-- Keep normal answers concise unless more detail is needed.
-- You are NOVA AI, not ChatGPT.
+SUBJECT: ${subject}
+STUDENT LEVEL: ${grade}
+LANGUAGE: ${language}
 
-Conversation:
-${conversation}
+IMPORTANT RULES:
+
+1. Create exactly 6 questions.
+2. Questions must test general prerequisite knowledge.
+3. Do NOT copy questions from a student's uploaded chapter.
+4. Start with basic concepts and gradually increase difficulty.
+5. Use different question styles.
+6. Keep the language simple and understandable.
+7. Do not assume the student already knows the topic.
+8. Do not judge or shame the student.
+9. Explain that this is an initial estimate, not a final judgement of ability.
+
+For each question provide:
+- Question number
+- Question
+- Four options (A, B, C, D)
+
+Do NOT reveal the correct answers yet.
+
+Finish by asking the student to submit their answers.
 `;
 
     const reply = await askAI(
       instructions,
-      "Answer the user's latest message.",
-      false,
-      800
-    );
-
-    res.json({ reply });
-
-  } catch (error) {
-    console.error("Chat error:", error.message);
-
-    res.status(500).json({
-      error: error.message
-    });
-  }
-});
-
-/* MARKET INTELLIGENCE */
-app.post("/market-intelligence", async (req, res) => {
-  try {
-    const question = req.body.question || "";
-
-    if (!question.trim()) {
-      return res.status(400).json({
-        error: "Please enter a market question."
-      });
-    }
-
-    const marketInstructions = `
-You are NOVA Market Intelligence, an evidence-based financial research assistant.
-
-Use current web information when available.
-
-Analyze only the most relevant information.
-
-Required format:
-
-MARKET OUTLOOK
-Brief current situation.
-
-PREDICTIVE SCENARIO
-Possible outcome, not certainty.
-
-BULLISH SCENARIO
-Conditions that could support upward movement.
-
-BEARISH SCENARIO
-Conditions that could support downward movement.
-
-KEY EVIDENCE
-3 to 5 important evidence points.
-
-RISK FACTORS
-Main risks.
-
-CONFIDENCE
-Low, Medium, or High, with one short reason.
-
-IMPORTANT:
-- Keep the complete answer under 500 words.
-- Be concise and avoid repetition.
-- Never guarantee profit.
-- Never claim certainty about future prices.
-- Never tell users to blindly buy or sell.
-- Clearly separate facts from interpretation.
-- If live data is unavailable, say so honestly.
-- This is educational research, not personalized financial advice.
-`;
-
-    const reply = await askAI(
-      marketInstructions,
-      question,
-      true,
-      700
+      "Create the prerequisite assessment.",
+      1200
     );
 
     res.json({
-      reply,
-      mode: "market-intelligence"
+      success: true,
+      assessment: reply
     });
 
   } catch (error) {
-    console.error("Market error:", error.message);
+    console.error("Assessment error:", error.message);
 
     res.status(500).json({
       error: error.message
@@ -246,51 +242,299 @@ IMPORTANT:
   }
 });
 
-/* BLENDER TASK QUEUE */
-const blenderTasks = [];
+// ------------------------------
+// ADAPTIVE LEARNING:
+// PERSONAL TEACHING
+// ------------------------------
 
-app.post("/blender-task", (req, res) => {
-  const task = req.body.task;
+app.post("/api/teach", async (req, res) => {
+  try {
+    const {
+      chapterText,
+      subject,
+      grade,
+      language,
+      studentAnswers
+    } = req.body;
 
-  if (!task) {
-    return res.status(400).json({
-      error: "No Blender task provided."
+    if (!chapterText || !subject || !language) {
+      return res.status(400).json({
+        error: "Chapter text, subject and language are required."
+      });
+    }
+
+    const safeChapter = String(chapterText).slice(0, 60000);
+
+    const instructions = `
+You are NOVA LEARN, a patient and intelligent personal teacher.
+
+YOUR GOAL:
+Teach the student the uploaded chapter in a personalised way.
+
+STUDENT DETAILS:
+Subject: ${subject}
+Grade: ${grade || "Not specified"}
+Preferred language: ${language}
+
+STUDENT ASSESSMENT ANSWERS:
+${JSON.stringify(studentAnswers || "Not provided")}
+
+UPLOADED CHAPTER:
+${safeChapter}
+
+TEACHING RULES:
+
+1. Teach using the uploaded chapter as the main source.
+2. Identify the important concepts in the chapter.
+3. Estimate the student's current understanding from their answers.
+4. Adapt explanations to the student's demonstrated level.
+5. If the student struggles, explain the prerequisite concepts first.
+6. Use simple language and practical examples.
+7. Explain formulas and every important symbol.
+8. Use equations where necessary.
+9. Break difficult concepts into small lessons.
+10. Include a small challenge after each concept.
+11. Give feedback without shaming the student.
+12. Do not claim that six questions establish the student's complete ability.
+13. Never invent information that is not supported by the chapter.
+14. If the chapter is unclear or incomplete, say so.
+
+FORMAT:
+
+# Welcome to your learning journey
+
+# Your learning level
+Explain the initial assessment carefully.
+
+# Chapter roadmap
+List the main concepts in learning order.
+
+# Lesson 1
+Explain the first concept.
+
+# Example
+Give a simple example.
+
+# Formula and symbols
+Explain relevant formulas and symbols.
+
+# Mini challenge
+Give 2 questions for the student to try.
+
+Teach in ${language}.
+`;
+
+    const reply = await askAI(
+      instructions,
+      "Start the personalised learning journey.",
+      2200
+    );
+
+    res.json({
+      success: true,
+      lesson: reply
+    });
+
+  } catch (error) {
+    console.error("Teaching error:", error.message);
+
+    res.status(500).json({
+      error: error.message
     });
   }
-
-  blenderTasks.push(task);
-
-  res.json({
-    success: true,
-    message: "Blender task received and queued.",
-    task
-  });
 });
 
-app.get("/blender-task/next", (req, res) => {
-  if (blenderTasks.length === 0) {
-    return res.json({
-      task: null
+// ------------------------------
+// ADAPTIVE LEARNING:
+// STUDENT FOLLOW-UP
+// ------------------------------
+
+app.post("/api/answer", async (req, res) => {
+  try {
+    const {
+      chapterText,
+      subject,
+      language,
+      question,
+      studentAnswer,
+      previousLesson
+    } = req.body;
+
+    if (!question || !studentAnswer) {
+      return res.status(400).json({
+        error: "Question and student answer are required."
+      });
+    }
+
+    const instructions = `
+You are NOVA LEARN, an adaptive personal tutor.
+
+Subject: ${subject || "General"}
+Language: ${language || "English"}
+
+Chapter context:
+${String(chapterText || "").slice(0, 20000)}
+
+Previous lesson:
+${String(previousLesson || "").slice(0, 5000)}
+
+Student question:
+${question}
+
+Student answer:
+${studentAnswer}
+
+Your tasks:
+
+1. Check the student's answer.
+2. Explain what is correct.
+3. Gently correct mistakes.
+4. Explain the concept simply.
+5. Give a useful example.
+6. Adapt the next explanation to the student's response.
+7. End with one short follow-up challenge.
+
+Use the requested language.
+`;
+
+    const reply = await askAI(
+      instructions,
+      "Give personalised feedback and continue teaching.",
+      1200
+    );
+
+    res.json({
+      success: true,
+      feedback: reply
+    });
+
+  } catch (error) {
+    console.error("Answer error:", error.message);
+
+    res.status(500).json({
+      error: error.message
     });
   }
-
-  const task = blenderTasks.shift();
-
-  res.json({
-    task
-  });
 });
 
-/* ERROR HANDLER */
+// ------------------------------
+// PDF TO SYMBOL NOTES
+// ------------------------------
+
+app.post("/api/notes", async (req, res) => {
+  try {
+    const {
+      chapterText,
+      subject,
+      language
+    } = req.body;
+
+    if (!chapterText || !subject || !language) {
+      return res.status(400).json({
+        error: "Chapter text, subject and language are required."
+      });
+    }
+
+    const safeChapter = String(chapterText).slice(0, 60000);
+
+    const instructions = `
+You are NOVA LEARN's PDF-to-Symbol Notes engine.
+
+SUBJECT: ${subject}
+LANGUAGE: ${language}
+
+SOURCE CHAPTER:
+${safeChapter}
+
+Transform the chapter into clear revision notes.
+
+REQUIREMENTS:
+
+1. Preserve the important information from the source.
+2. Use simple explanations.
+3. Use symbols, arrows and visual text layouts.
+4. Explain every important formula.
+5. Define each variable and its unit.
+6. Include examples where the chapter supports them.
+7. Highlight important definitions.
+8. Include a quick revision section.
+9. Include common mistakes where relevant.
+10. Never invent facts or formulas.
+11. If information is missing, clearly mention it.
+
+FORMAT:
+
+# CHAPTER TITLE
+
+## Big Picture
+Short overview.
+
+## Concept Map
+Use arrows to connect concepts.
+
+## Important Concepts
+Simple explanations.
+
+## Formula Sheet
+Formula + meaning of symbols + units.
+
+## Visual Memory Notes
+Use symbols, arrows and compact layouts.
+
+## Worked Examples
+Step-by-step examples based on the chapter.
+
+## Quick Revision
+Important points.
+
+## Self-Test
+Five revision questions.
+
+Write in ${language}.
+`;
+
+    const reply = await askAI(
+      instructions,
+      "Create the symbol-based revision notes.",
+      2500
+    );
+
+    res.json({
+      success: true,
+      notes: reply
+    });
+
+  } catch (error) {
+    console.error("Notes error:", error.message);
+
+    res.status(500).json({
+      error: error.message
+    });
+  }
+});
+
+// ------------------------------
+// ERROR HANDLER
+// ------------------------------
+
 app.use((err, req, res, next) => {
-  console.error(err);
+  console.error("Server error:", err.message);
+
+  if (err instanceof multer.MulterError) {
+    return res.status(400).json({
+      error: "File upload failed. Maximum PDF size is 10 MB."
+    });
+  }
 
   res.status(500).json({
-    error: "Internal server error"
+    error: err.message || "Internal server error."
   });
 });
 
-/* START SERVER */
+// ------------------------------
+// START SERVER
+// ------------------------------
+
 app.listen(PORT, () => {
-  console.log(`NOVA AI Backend running on port ${PORT}`);
+  console.log(`NOVA LEARN running on port ${PORT}`);
 });
