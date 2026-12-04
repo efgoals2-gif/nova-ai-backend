@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NOVA LEARN</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#080a16;color:#f4f3ff;font-family:Arial,sans-serif}
+header{padding:22px 7%;border-bottom:1px solid #252440;display:flex;justify-content:space-between;align-items:center}
+.logo{font-size:25px;font-weight:800;letter-spacing:2px;color:#a78bfa}
+.logo span{color:#55c8ff}
+header small{color:#aaa}
+main{max-width:1050px;margin:55px auto;padding:0 20px}
+.hero{text-align:center;margin-bottom:38px}
+.hero h1{font-size:clamp(35px,6vw,58px);margin:10px 0;background:linear-gradient(90deg,#a78bfa,#55c8ff);color:transparent;background-clip:text}
+.hero p{color:#aaa;font-size:16px}
+.panel{background:#111326;border:1px solid #292747;border-radius:18px;padding:25px;margin-bottom:20px}
+h2{font-size:20px;margin-top:0}
+label{display:block;color:#bbb;margin:15px 0 7px}
+input,select,textarea{width:100%;padding:13px;border-radius:10px;border:1px solid #343452;background:#0b0d1d;color:white;font-size:15px}
+input[type=file]{padding:10px}
+button{border:0;border-radius:10px;padding:13px 18px;background:linear-gradient(90deg,#7654e8,#348bdc);color:white;font-weight:bold;cursor:pointer;margin:8px 5px 0 0}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.secondary{background:#292747}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+.output{white-space:pre-wrap;line-height:1.7;color:#e3e1ff;background:#0b0d1d;padding:18px;border-radius:12px;margin-top:15px;min-height:45px}
+.status{color:#8bd5ff;margin-top:12px}
+.muted{color:#999;font-size:13px}
+@media(max-width:650px){.grid{grid-template-columns:1fr}main{margin-top:30px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">NOVA <span>LEARN</span></div>
+  <small>LEARN BEYOND LIMITS</small>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>Your AI Learning Space</h1>
+    <p>Upload a chapter. Discover your level. Learn in your own way.</p>
+  </section>
+
+  <section class="panel">
+    <h2>01 — Set up your learning</h2>
+    <div class="grid">
+      <div>
+        <label for="subject">Subject</label>
+        <input id="subject" placeholder="e.g. Physics">
+      </div>
+      <div>
+        <label for="grade">Class / Grade</label>
+        <input id="grade" placeholder="e.g. Plus Two">
+      </div>
+    </div>
+    <label for="language">Teaching language</label>
+    <select id="language">
+      <option>English</option>
+      <option>Malayalam</option>
+      <option>Hindi</option>
+      <option>Tamil</option>
+      <option>Kannada</option>
+    </select>
+  </section>
+
+  <section class="panel">
+    <h2>02 — Upload your chapter</h2>
+    <label for="pdf">Choose a PDF chapter</label>
+    <input id="pdf" type="file" accept=".pdf,application/pdf">
+    <button id="uploadBtn" onclick="uploadChapter()">Upload chapter</button>
+    <div id="uploadStatus" class="status">No chapter uploaded yet.</div>
+  </section>
+
+  <section class="panel">
+    <h2>03 — Discover your learning level</h2>
+    <p class="muted">NOVA will ask six general questions to check your starting knowledge.</p>
+    <button onclick="startAssessment()">Start assessment</button>
+    <div id="assessment" class="output">Your questions will appear here.</div>
+    <label for="answers">Write your answers here</label>
+    <textarea id="answers" rows="5" placeholder="Write your answers to the six questions..."></textarea>
+    <button onclick="startTeaching()">Start learning</button>
+  </section>
+
+  <section class="panel">
+    <h2>04 — Learn your chapter</h2>
+    <div id="lesson" class="output">Your personalised lesson will appear here.</div>
+    <label for="question">Ask NOVA a question</label>
+    <textarea id="question" rows="3" placeholder="What do you want to understand?"></textarea>
+    <button onclick="askQuestion()">Ask NOVA</button>
+    <div id="answer" class="output"></div>
+  </section>
+
+  <section class="panel">
+    <h2>05 — PDF to symbol notes</h2>
+    <p class="muted">Turn your uploaded chapter into simple revision notes.</p>
+    <button onclick="makeNotes()">Generate notes</button>
+    <div id="notes" class="output">Your notes will appear here.</div>
+  </section>
+</main>
+
+<script>
+const API = "";
+let chapterText = "";
+let previousLesson = "";
+
+function value(id) {
+  return document.getElementById(id).value.trim();
+}
+
+function settings() {
+  return {
+    subject: value("subject"),
+    grade: value("grade"),
+    language: value("language")
+  };
+}
+
+function show(id, message) {
+  document.getElementById(id).textContent = message;
+}
+
+async function request(endpoint, data) {
+  const response = await fetch(API + endpoint, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(data)
+  });
+
+  const result = await response.json();
+
+  if (!response.ok) {
+    throw new Error(result.error || result.message || "Request failed.");
+  }
+
+  return result;
+}
+
+function getText(result) {
+  if (typeof result === "string") return result;
+  return result.text || result.output || result.lesson ||
+         result.notes || result.questions ||
+         JSON.stringify(result, null, 2);
+}
+
+async function uploadChapter() {
+  const file = document.getElementById("pdf").files[0];
+  if (!file) return show("uploadStatus", "Please choose a PDF first.");
+
+  if (file.type !== "application/pdf") {
+    return show("uploadStatus", "Please select a PDF file.");
+  }
+
+  const button = document.getElementById("uploadBtn");
+  button.disabled = true;
+  show("uploadStatus", "Uploading and reading your chapter...");
+
+  try {
+    const form = new FormData();
+    form.append("file", file);
+
+    const response = await fetch(API + "/api/upload", {
+      method: "POST",
+      body: form
+    });
+
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Upload failed.");
+
+    chapterText = result.chapterText || result.text || "";
+    if (!chapterText) throw new Error("No chapter text was returned.");
+
+    show("uploadStatus", "Chapter uploaded successfully! NOVA is ready.");
+  } catch (error) {
+    show("uploadStatus", "Error: " + error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function startAssessment() {
+  if (!chapterText) return show("assessment", "Upload a chapter PDF first.");
+
+  show("assessment", "Preparing your six questions...");
+  try {
+    const result = await request("/api/diagnose", settings());
+    show("assessment", getText(result));
+  } catch (error) {
+    show("assessment", "Error: " + error.message);
+  }
+}
+
+async function startTeaching() {
+  if (!chapterText) return show("lesson", "Upload a chapter PDF first.");
+
+  show("lesson", "Creating your personalised lesson...");
+  try {
+    const result = await request("/api/teach", {
+      ...settings(),
+      chapterText,
+      studentAnswers: value("answers")
+    });
+
+    previousLesson = getText(result);
+    show("lesson", previousLesson);
+  } catch (error) {
+    show("lesson", "Error: " + error.message);
+  }
+}
+
+async function askQuestion() {
+  if (!chapterText) return show("answer", "Upload a chapter PDF first.");
+  if (!value("question")) return show("answer", "Type a question first.");
+
+  show("answer", "NOVA is thinking...");
+  try {
+    const result = await request("/api/answer", {
+      ...settings(),
+      chapterText,
+      question: value("question"),
+      studentAnswer: "",
+      previousLesson
+    });
+    show("answer", getText(result));
+  } catch (error) {
+    show("answer", "Error: " + error.message);
+  }
+}
+
+async function makeNotes() {
+  if (!chapterText) return show("notes", "Upload a chapter PDF first.");
+
+  show("notes", "Generating your symbol notes...");
+  try {
+    const result = await request("/api/notes", {
+      ...settings(),
+      chapterText
+    });
+    show("notes", getText(result));
+  } catch (error) {
+    show("notes", "Error: " + error.message);
+  }
+}
+</script>
+</body>
+</html>
