@@ -1,8 +1,8 @@
-
 const express = require("express");
 const cors = require("cors");
 const multer = require("multer");
 const pdf = require("pdf-parse");
+const path = require("path");
 
 const app = express();
 
@@ -10,10 +10,20 @@ const PORT = process.env.PORT || 3000;
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-6-luna";
 
+// ------------------------------
+// MIDDLEWARE
+// ------------------------------
+
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
 
-// Temporary PDF storage: files are not saved permanently.
+// Serve the NOVA LEARN frontend from the public folder.
+app.use(express.static(path.join(__dirname, "public")));
+
+// ------------------------------
+// PDF UPLOAD SETTINGS
+// ------------------------------
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -33,9 +43,11 @@ const upload = multer({
 });
 
 // ------------------------------
-// HOME / HEALTH CHECK
+// HOME AND HEALTH CHECK
 // ------------------------------
 
+// If public/index.html exists, Express serves it first.
+// This route remains as a fallback.
 app.get("/", (req, res) => {
   res.json({
     status: "online",
@@ -49,6 +61,14 @@ app.get("/", (req, res) => {
       "PDF to Symbol Notes",
       "Multilingual Learning"
     ]
+  });
+});
+
+app.get("/api/health", (req, res) => {
+  res.json({
+    status: "online",
+    name: "NOVA LEARN",
+    version: "1.0.0"
   });
 });
 
@@ -230,7 +250,8 @@ Finish by asking the student to submit their answers.
 
     res.json({
       success: true,
-      assessment: reply
+      assessment: reply,
+      text: reply
     });
 
   } catch (error) {
@@ -332,7 +353,8 @@ Teach in ${language}.
 
     res.json({
       success: true,
-      lesson: reply
+      lesson: reply,
+      text: reply
     });
 
   } catch (error) {
@@ -360,9 +382,9 @@ app.post("/api/answer", async (req, res) => {
       previousLesson
     } = req.body;
 
-    if (!question || !studentAnswer) {
+    if (!question) {
       return res.status(400).json({
-        error: "Question and student answer are required."
+        error: "Please enter a question."
       });
     }
 
@@ -382,17 +404,18 @@ Student question:
 ${question}
 
 Student answer:
-${studentAnswer}
+${studentAnswer || "The student is asking for an explanation, not submitting an answer."}
 
 Your tasks:
 
-1. Check the student's answer.
-2. Explain what is correct.
-3. Gently correct mistakes.
-4. Explain the concept simply.
-5. Give a useful example.
-6. Adapt the next explanation to the student's response.
-7. End with one short follow-up challenge.
+1. Answer the student's question.
+2. If an answer was submitted, check it.
+3. Explain what is correct.
+4. Gently correct mistakes.
+5. Explain the concept simply.
+6. Give a useful example.
+7. Adapt the explanation to the student's response.
+8. End with one short follow-up challenge.
 
 Use the requested language.
 `;
@@ -405,7 +428,8 @@ Use the requested language.
 
     res.json({
       success: true,
-      feedback: reply
+      feedback: reply,
+      text: reply
     });
 
   } catch (error) {
@@ -501,7 +525,8 @@ Write in ${language}.
 
     res.json({
       success: true,
-      notes: reply
+      notes: reply,
+      text: reply
     });
 
   } catch (error) {
